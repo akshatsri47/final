@@ -157,6 +157,7 @@ export async function POST(req: NextRequest) {
     // ✅ Create New Order in Firestore (Before Shiprocket API Call)
     const newOrder = {
       userId,
+      shippingAddress: userData.address ?? null,
       items: filteredCartItems,
       totalAmount,
       subtotalAmount,

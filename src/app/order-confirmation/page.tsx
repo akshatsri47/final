@@ -54,7 +54,7 @@ function OrderConfirmationContent() {
                 let orderPaymentMethod: string | null = paymentMethod;
                 let fullCodRecoveryAvailable = false;
                 try {
-                    const orderRes = await axios.get(`${process.env.NEXT_PUBLIC_BASE_URL}/api/order?orderId=${orderId}&userId=${encodeURIComponent(userId)}`);
+                    const orderRes = await axios.get("/api/order", { params: { orderId, userId } });
                     if (orderRes.data?.success && orderRes.data?.data) {
                         orderPaymentMethod = orderRes.data.data.paymentMethod ?? orderPaymentMethod;
                         setCodAdvanceAmount(orderRes.data.data.codAdvanceAmount ?? 0);
@@ -72,7 +72,7 @@ function OrderConfirmationContent() {
                 // Verify the online payment — for COD orders this is the 15% advance
                 console.log("Verifying payment for order:", orderId);
                 
-                const res = await axios.get(`${process.env.NEXT_PUBLIC_BASE_URL}/api/verifyOrder/${orderId}`, {
+                const res = await axios.get(`/api/verifyOrder/${encodeURIComponent(orderId)}`, {
                     headers: { userId },
                 });
 

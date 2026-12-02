@@ -1,7 +1,7 @@
 import axios from "axios";
 import { NextResponse } from "next/server";
 import { db } from "../../../../utils/firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
 
 
 
@@ -48,7 +48,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Invalid payable amount for this order" }, { status: 400 });
     }
 
-    const res = await axios.post(`${process.env.NEXT_PUBLIC_BASE_URL}/api/phone-pe`, {
+    // Queue before starting payment, so a lost response cannot strand a paid order.
+    await updateDoc(orderRef, { fulfillmentCheckAt: Date.now() + 120_000 });
+    const res = await axios.post(`${process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/+$/, "")}/api/phone-pe`, {
       amount: amountInPaise,
       merchantOrderId: orderId,
     });

@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile pending Krishdoctor payments with PhonePe and Shiprocket
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=APP_RESOURCE=fqtuunbgpobjayoriq242lu2
+ExecStart=/bin/sh -ec 'container=$$(docker ps --filter "name=^/$${APP_RESOURCE}-" --format "{{.ID}}" | head -1); test -n "$$container"; exec docker exec -w /app "$$container" node scripts/reconcile-payments.cjs'
+TimeoutStartSec=10min

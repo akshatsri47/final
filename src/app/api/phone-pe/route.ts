@@ -37,14 +37,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const redirectUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/order-confirmation?orderId=${merchantOrderId}`;
+    const redirectUrl = new URL("/order-confirmation", process.env.NEXT_PUBLIC_BASE_URL);
+    redirectUrl.searchParams.set("orderId", merchantOrderId);
     console.log('Redirect URL:', redirectUrl);
 
     console.log('Creating PhonePe payment request...');
     const request = StandardCheckoutPayRequest.builder()
       .merchantOrderId(merchantOrderId)
       .amount(Number(amount))
-      .redirectUrl(redirectUrl)
+      .redirectUrl(redirectUrl.toString())
       .build();
 
     console.log('Calling PhonePe API...');

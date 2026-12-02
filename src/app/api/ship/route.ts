@@ -1,6 +1,6 @@
 import axios from "axios";
 import { db } from "../../../../utils/firebase";
-import { doc, getDoc,updateDoc } from "firebase/firestore";
+import { deleteField, doc, getDoc, runTransaction, updateDoc } from "firebase/firestore";
 import { NextResponse } from "next/server";
 import ShiprocketTokenManager from "@/lib/shiprocketAuth";
 
@@ -63,18 +63,11 @@ export async function POST(request: Request) {
         }
 
         const userData = userSnap.data() as UserData;
-        const address = userData?.address || null; // ✅ Now fetching as a single object
+        let address = userData?.address || null;
 
         console.log("Fetched Address:", address);
         console.log("OrderId:", orderId);
 
-        if (!address) {
-            console.error("No valid address found for the user.");
-            return NextResponse.json(
-                { success: false, error: "No valid address found." },
-                { status: 400 }
-            );
-        }
 
         // ✅ Order ID must come from the client (the confirmation page has it from the
         //    payment redirect) — never from a cookie that may be missing or stale.
@@ -99,6 +92,8 @@ export async function POST(request: Request) {
         }
 
         const orderDoc = orderSnap.data();
+        address = orderDoc.shippingAddress ?? address;
+        if (!address) return NextResponse.json({ success: false, error: "Missing shipping address." }, { status: 400 });
 
         if (orderDoc.userId !== userId) {
             console.error(`User ${userId} is not the owner of order ${orderId}`);
@@ -244,7 +239,37 @@ export async function POST(request: Request) {
             weight: 1.0,
         };
 
-        console.log("Prepared Order Data:", JSON.stringify(orderData, null, 2));
+        // One durable submission claim shared by the browser and recovery worker.
+        // If a request reached Shiprocket but its reply was lost, reconcile by
+        // merchant order ID rather than repeating a potentially accepted POST.
+        const claim = await runTransaction(db, async transaction => {
+            const current = (await transaction.get(orderRef)).data();
+            if (!current || current.userId !== userId || current.paymentMethod !== storedPaymentMethod ||
+                (storedPaymentMethod !== "FULL_COD" && !current.paymentVerified)) return "blocked";
+            const tracking = current.shiprocketTrackingId;
+            if (tracking && !["Fetching...", "Not Available"].includes(tracking)) return "complete";
+            if (current.shiprocketSubmittedAt) return "pending";
+            transaction.update(orderRef, { shiprocketSubmittedAt: Date.now() });
+            return "claimed";
+        });
+        if (claim === "complete") {
+            const saved = (await getDoc(orderRef)).data();
+            return NextResponse.json({ success: true, data: { order_id: saved?.shiprocketTrackingId, alreadyCreated: true } });
+        }
+        if (claim === "pending" && Date.now() - Number(orderDoc.shiprocketSubmittedAt) > 60_000) {
+            const lookup = await axios.get(`${SHIPROCKET_API_BASE}/orders`, {
+                params: { search: orderId }, headers: { Authorization: `Bearer ${token}` }, timeout: 15000,
+            });
+            const match = lookup.data?.data?.find((row: {channel_order_id: string; id: number}) =>
+                row.channel_order_id === orderId && row.id);
+            if (match) {
+                await updateDoc(orderRef, { shiprocketTrackingId: match.id });
+                return NextResponse.json({ success: true, data: { order_id: match.id, alreadyCreated: true } });
+            }
+        }
+        if (claim !== "claimed") {
+            return NextResponse.json({ success: false, error: "Shipment awaiting verification." }, { status: 409 });
+        }
 
         // ✅ Create the order in Shiprocket
         try {
@@ -252,6 +277,7 @@ export async function POST(request: Request) {
                 `${SHIPROCKET_API_BASE}/orders/create/adhoc`,
                 orderData,
                 {
+                    timeout: 30000,
                     headers: {
                         Authorization: `Bearer ${token}`,
                         "Content-Type": "application/json",
@@ -260,23 +286,19 @@ export async function POST(request: Request) {
             );
 
             console.log("Shiprocket API Response:", response.data, response.data.data);
-            await updateDoc(orderRef, { shiprocketTrackingId: response.data.order_id || "Not Available" });
+            if (!response.data.order_id) throw new Error("Missing Shiprocket order ID");
+            await updateDoc(orderRef, {
+                shiprocketTrackingId: response.data.order_id,
+                fulfillmentCheckAt: deleteField(),
+                status: storedPaymentMethod === "ONLINE" ? "Payment Verified - Ready to Ship!" :
+                    storedPaymentMethod === "FULL_COD" ? "Full COD Confirmed - Ready to Ship" : "COD Advance Paid - Ready to Ship",
+            });
             return NextResponse.json({ success: true, data: response.data });
         } catch (shipError: unknown) {
             if (axios.isAxiosError(shipError) && shipError.response) {
                 console.error("Shiprocket Error Response Data:", shipError.response.data);
-                // Shiprocket rejects a re-created order_id — treat as already created
-                // so confirmation-page retries don't show a false failure.
-                const errText = JSON.stringify(shipError.response.data || {});
-                if (/duplicat|already/i.test(errText)) {
-                    console.warn(`Shiprocket reports the order already exists for ${orderId} — treating as created.`);
-                    try {
-                        await updateDoc(orderRef, { shiprocketTrackingId: orderId });
-                    } catch (e) {
-                        console.warn("Could not persist fallback tracking id:", e);
-                    }
-                    return NextResponse.json({ success: true, data: { order_id: orderId, duplicate: true } });
-                }
+                // A duplicate response alone is not proof of the provider order ID.
+                // Leave the claim for lookup or operator review.
                 return NextResponse.json(
                     { success: false, error: shipError.response.data.message || "Failed to create Shiprocket order." },
                     { status: shipError.response.status }
