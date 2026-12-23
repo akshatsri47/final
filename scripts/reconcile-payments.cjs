@@ -53,7 +53,13 @@ async function main() {
           tx.update(doc.ref, { fulfillmentCheckAt: deleteField(), fulfillmentOutcome: decision === "failed" ? "payment_failed" : "amount_review" });
           return false;
         }
-        tx.update(doc.ref, { paymentVerified: true, paidAmount: payment.amount / 100 });
+        tx.update(doc.ref, {
+          paymentVerified: true,
+          paidAmount: payment.amount / 100,
+          ...(current.purchaseTrackingVersion === 1 && !current.purchaseReceiptClaimedAt
+            ? { purchaseReceiptAvailable: true }
+            : {}),
+        });
         return true;
       });
       if (!ready) continue;

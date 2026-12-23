@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { db } from "../../../../../utils/firebase";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, updateDoc } from "firebase/firestore";
 import { canRecoverFailedPaymentWithFullCod } from "@/lib/paymentEligibility";
 
 
@@ -85,7 +85,20 @@ export async function GET(req: NextRequest) {
       //    items can't be ordered twice. Bookkeeping failures must not fail the
       //    verification response — the payment itself is already confirmed.
       try {
-        await updateDoc(orderRef, { paymentVerified: true, paidAmount: paidPaise / 100 });
+        await runTransaction(db, async (transaction) => {
+          const currentSnapshot = await transaction.get(orderRef);
+          if (!currentSnapshot.exists()) return;
+          const current = currentSnapshot.data();
+          if (current.paymentVerified) return;
+
+          transaction.update(orderRef, {
+            paymentVerified: true,
+            paidAmount: paidPaise / 100,
+            ...(current.purchaseTrackingVersion === 1 && !current.purchaseReceiptClaimedAt
+              ? { purchaseReceiptAvailable: true }
+              : {}),
+          });
+        });
         const userRef = doc(db, "users", userId);
         await updateDoc(userRef, { cart: [] });
       } catch (writeError) {

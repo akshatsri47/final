@@ -22,6 +22,7 @@ import {
 } from "../../components/Orderservice";
 import { useCoupon } from "../context/CouponContext";
 import { COD_ADVANCE_PERCENT, FULL_PREPAID_DISCOUNT_PERCENT, resolveCartPaymentRules, roundCurrency } from "../../lib/paymentEligibility";
+import { trackConfirmedPurchase } from "../../lib/purchaseTracking";
 
 
 
@@ -127,6 +128,7 @@ export default function ConfirmOrderPage() {
       const orderId = orderResponse.data.data.id;
       await createShiprocketOrder(userId, "FULL_COD", orderId);
       await updateOrderStatus(orderId, "Full COD Confirmed - Ready to Ship", userId);
+      await trackConfirmedPurchase(orderId, userId);
       router.push(`/orders/${orderId}`);
     } catch (error) {
       const message = (error as { response?: { data?: { error?: string } } })?.response?.data?.error;

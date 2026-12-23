@@ -14,6 +14,14 @@ import { Order } from "../../../../types/types";
 import { cookies } from "next/headers";
 import { canRecoverFailedPaymentWithFullCod, COD_ADVANCE_PERCENT, FULL_PREPAID_DISCOUNT_PERCENT, PaymentMethod, normalizePaymentEligibility, resolveCartPaymentRules, roundCurrency } from "@/lib/paymentEligibility";
 
+function publicOrderData(orderData: Record<string, unknown>) {
+  const publicData = { ...orderData };
+  delete publicData.purchaseTrackingVersion;
+  delete publicData.purchaseReceiptAvailable;
+  delete publicData.purchaseReceiptClaimedAt;
+  return publicData;
+}
+
 
 
 
@@ -157,6 +165,8 @@ export async function POST(req: NextRequest) {
     // ✅ Create New Order in Firestore (Before Shiprocket API Call)
     const newOrder = {
       userId,
+      purchaseTrackingVersion: 1,
+      purchaseReceiptAvailable: false,
       shippingAddress: userData.address ?? null,
       items: filteredCartItems,
       totalAmount,
@@ -266,7 +276,7 @@ export async function GET(req: NextRequest) {
       );
 
       return NextResponse.json(
-        { success: true, data: { id: orderSnap.id, ...orderData, failedPaymentFullCodAllowed }, msg: "Order fetched successfully" },
+        { success: true, data: { id: orderSnap.id, ...publicOrderData(orderData), failedPaymentFullCodAllowed }, msg: "Order fetched successfully" },
         { status: 200 }
       );
     } else if (userId) {
@@ -278,7 +288,7 @@ export async function GET(req: NextRequest) {
         const orderData = orderDoc.data();
         return {
           id: orderDoc.id,
-          ...orderData,
+          ...publicOrderData(orderData),
           failedPaymentFullCodAllowed: orderData.failedPaymentFullCodAllowed ?? canRecoverFailedPaymentWithFullCod(
             orderData.items || [],
             Number(orderData.totalBeforePaymentDiscount ?? orderData.totalAmount) || 0,

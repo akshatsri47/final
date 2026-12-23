@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { createShiprocketOrder, updateOrderStatus } from "@/components/Orderservice";
+import { trackConfirmedPurchase } from "@/lib/purchaseTracking";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +97,7 @@ function OrderConfirmationContent() {
                     }
                     // Confirmation is shown only after payment verification and shipment creation.
                     setSuccess(true);
+                    void trackConfirmedPurchase(orderId, userId);
                 } else if (paymentState === "FAILED") {
                     const recoveryAvailable =
                         res.data?.failedPaymentFullCodAllowed === true || fullCodRecoveryAvailable;
@@ -151,6 +153,7 @@ function OrderConfirmationContent() {
             setShowCodRecovery(false);
             setError("");
             setSuccess(true);
+            void trackConfirmedPurchase(orderId, userId);
         } catch (err) {
             const message = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
             setError(message || "Could not switch this order to Full COD. Please try again.");

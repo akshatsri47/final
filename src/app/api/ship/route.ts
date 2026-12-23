@@ -287,11 +287,18 @@ export async function POST(request: Request) {
 
             console.log("Shiprocket API Response:", response.data, response.data.data);
             if (!response.data.order_id) throw new Error("Missing Shiprocket order ID");
-            await updateDoc(orderRef, {
-                shiprocketTrackingId: response.data.order_id,
-                fulfillmentCheckAt: deleteField(),
-                status: storedPaymentMethod === "ONLINE" ? "Payment Verified - Ready to Ship!" :
-                    storedPaymentMethod === "FULL_COD" ? "Full COD Confirmed - Ready to Ship" : "COD Advance Paid - Ready to Ship",
+            await runTransaction(db, async transaction => {
+                const current = (await transaction.get(orderRef)).data();
+                if (!current) throw new Error("Order no longer exists");
+                transaction.update(orderRef, {
+                    shiprocketTrackingId: response.data.order_id,
+                    fulfillmentCheckAt: deleteField(),
+                    status: storedPaymentMethod === "ONLINE" ? "Payment Verified - Ready to Ship!" :
+                        storedPaymentMethod === "FULL_COD" ? "Full COD Confirmed - Ready to Ship" : "COD Advance Paid - Ready to Ship",
+                    ...(storedPaymentMethod === "FULL_COD" && current.purchaseTrackingVersion === 1 && !current.purchaseReceiptClaimedAt
+                        ? { purchaseReceiptAvailable: true }
+                        : {}),
+                });
             });
             return NextResponse.json({ success: true, data: response.data });
         } catch (shipError: unknown) {
